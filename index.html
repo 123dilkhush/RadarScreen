@@ -126,7 +126,6 @@
     const canvas = document.getElementById("radarCanvas");
     const ctx = canvas.getContext("2d");
 
-    // ===== MATCHED RANGE & HOLD SETTINGS =====
     const MAX_RANGE = 150;
     const YELLOW_ZONE = 80;
     const SLOW_ZONE = 40;
@@ -175,11 +174,6 @@
       msgBox.style.display = "none";
     }
 
-    // Agar galti se Files app (content:// ya file://) se khol liya toh turant alert dikhao
-    if (location.protocol !== "https:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
-      showMessage("Ye page abhi File Manager (" + location.protocol + ") se khula hai. Phone OTG ke liye SHTTPS app start karke Chrome mein http://localhost:8080 open karein.");
-    }
-
     async function enableWakeLock() {
       try {
         if ("wakeLock" in navigator) {
@@ -205,13 +199,8 @@
       }
     });
 
-    // Phone OTG -> Direct WebUSB (kabhi Bluetooth serial picker nahi kholega)
     connectOtgBtn.addEventListener("click", async () => {
       hideMessage();
-      if (!window.isSecureContext) {
-        showMessage("Direct File Manager se OTG nahi chalega. SHTTPS app start karke Chrome mein http://localhost:8080 type karke kholein.");
-        return;
-      }
       if (!("usb" in navigator)) {
         showMessage("Is browser mein WebUSB support nahi hai. Phone ka Google Chrome use karein.");
         return;
@@ -219,11 +208,10 @@
       await connectWebUSB();
     });
 
-    // Laptop USB -> Web Serial
     connectPcBtn.addEventListener("click", async () => {
       hideMessage();
       if (!("serial" in navigator)) {
-        showMessage("Ye button Laptop Chrome/Edge ke liye hai. Phone par 'Connect Phone (OTG)' button dabao.");
+        showMessage("Ye button Laptop Chrome/Edge ke liye hai. Phone par 'Connect Phone (OTG)' dabao.");
         return;
       }
       await connectWebSerial();
@@ -280,7 +268,6 @@
         usbDataIface = null;
         usbInEndpoint = null;
 
-        // 1. Check agar CH340 USB chip hai (vendorId 0x1a86)
         if (usbDevice.vendorId === 0x1a86) {
           usbControlIface = 0;
           usbDataIface = 0;
@@ -293,14 +280,12 @@
               }
             }
           }
-          // CH340 9600 baud 8N1 setup
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0xA1, value: 0x0000, index: 0x0000 });
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x1312, index: 0xB202 });
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x0F2C, index: 0x0008 });
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x2518, index: 0x00C3 });
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0xA4, value: 0x00DF, index: 0x0000 });
         } else {
-          // 2. Standard Arduino Uno R3 DIP (ATmega16U2 CDC-ACM)
           for (const iface of usbDevice.configuration.interfaces) {
             for (const alt of iface.alternates) {
               if (alt.interfaceClass === 0x02 && usbControlIface === null) {
@@ -356,13 +341,11 @@
               value: 0x03,
               index: usbControlIface ?? 0
             });
-          } catch (ctrlErr) {
-            console.warn("Control setup warning:", ctrlErr);
-          }
+          } catch (ctrlErr) {}
         }
 
         if (usbInEndpoint === null) {
-          throw new Error("USB data endpoint nahi mila. Confirm karein ki sahi Arduino Uno select kiya hai.");
+          throw new Error("USB data endpoint nahi mila. Sahi Arduino Uno select karein.");
         }
 
         onConnectedUI();
@@ -394,7 +377,7 @@
         }
       } catch (err) {
         if (keepReading) {
-          showMessage("OTG disconnect ho gaya. Cable check karke dobara Connect Phone (OTG) dabao.");
+          showMessage("OTG disconnect ho gaya. Cable check karke dobara Connect dabao.");
           await disconnectAll();
         }
       }
@@ -476,7 +459,7 @@
       if (usbDevice) {
         try {
           if (usbDataIface !== null) await usbDevice.releaseInterface(usbDataIface);
-          if (usbControlIface !== null && usbControlIface !== usbDataIface) {
+          if (usbControlIface !== null && usbDataIface !== usbControlIface) {
             await usbDevice.releaseInterface(usbControlIface);
           }
           await usbDevice.close();
@@ -523,7 +506,6 @@
       ctx.fillStyle = "#020503";
       ctx.fillRect(0, 0, w, h);
 
-      // Green Distance Rings (120, 150 cm)
       [120, 150].forEach((cm) => {
         const r = (cm / MAX_RANGE) * R;
         ctx.beginPath();
@@ -539,19 +521,17 @@
         ctx.fillText(cm + "cm", cx + r - 18, cy + 18);
       });
 
-      // 80 cm Yellow Warning Ring
       const r80 = (YELLOW_ZONE / MAX_RANGE) * R;
       ctx.beginPath();
       ctx.arc(cx, cy, r80, Math.PI, Math.PI * 2);
-      ctx.strokeStyle = "rgba(255, 230, 0, 0.75)";
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = "rgba(255, 230, 0, 0.85)";
+      ctx.lineWidth = 2;
       ctx.setLineDash([8, 6]);
       ctx.stroke();
       ctx.fillStyle = "#ffe600";
       ctx.textAlign = "center";
       ctx.fillText("80cm", cx + r80 - 18, cy + 18);
 
-      // 40 cm Slow Alert Ring (Orange Dashed)
       const r40 = (SLOW_ZONE / MAX_RANGE) * R;
       ctx.beginPath();
       ctx.arc(cx, cy, r40, Math.PI, Math.PI * 2);
@@ -562,11 +542,10 @@
       ctx.fillStyle = "#ff8c00";
       ctx.fillText("40cm", cx - r40 + 18, cy + 18);
 
-      // 20 cm Fast Danger Ring (Red Dashed)
       const r20 = (FAST_ZONE / MAX_RANGE) * R;
       ctx.beginPath();
       ctx.arc(cx, cy, r20, Math.PI, Math.PI * 2);
-      ctx.strokeStyle = "rgba(255, 50, 50, 0.9)";
+      ctx.strokeStyle = "rgba(255, 50, 50, 0.95)";
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 5]);
       ctx.stroke();
@@ -574,7 +553,6 @@
       ctx.fillStyle = "#ff5555";
       ctx.fillText("20cm", cx - r20 + 16, cy + 18);
 
-      // Base horizontal line
       ctx.beginPath();
       ctx.moveTo(cx - R - 15, cy);
       ctx.lineTo(cx + R + 15, cy);
@@ -582,7 +560,6 @@
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // Angle lines (30 to 150 deg)
       for (let a = 30; a <= 150; a += 30) {
         const rad = (a * Math.PI) / 180;
         ctx.beginPath();
@@ -597,7 +574,6 @@
         ctx.fillText(a + "°", cx + (R + 22) * Math.cos(rad), cy - (R + 22) * Math.sin(rad) + 5);
       }
 
-      // Green Radar Sweep Beam
       const sweepRad = (currentAngle * Math.PI) / 180;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -606,4 +582,44 @@
       ctx.lineWidth = 4;
       ctx.stroke();
 
-      // Re
+      let prevPt = null;
+      for (let a = 15; a <= 165; a++) {
+        const p = points[a];
+        if (!p || (now - p.time > POINT_LIFETIME_MS)) {
+          prevPt = null;
+          continue;
+        }
+        const alpha = Math.max(0.15, 1 - (now - p.time) / POINT_LIFETIME_MS);
+        const rad = (a * Math.PI) / 180;
+        const rPix = (p.dist / MAX_RANGE) * R;
+        const x = cx + rPix * Math.cos(rad);
+        const y = cy - rPix * Math.sin(rad);
+        const xOut = cx + R * Math.cos(rad);
+        const yOut = cy - R * Math.sin(rad);
+
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(xOut, yOut);
+        ctx.strokeStyle = `rgba(255, 25, 25, ${alpha * 0.25})`;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        if (prevPt && Math.abs(p.dist - prevPt.dist) <= 18) {
+          ctx.beginPath();
+          ctx.moveTo(prevPt.x, prevPt.y);
+          ctx.lineTo(x, y);
+          ctx.strokeStyle = `rgba(255, 40, 40, ${alpha})`;
+          ctx.lineWidth = 5;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 70, 70, ${alpha})`;
+        ctx.fill();
+
+        prevPt = { x, y, dist: p.dist };
+      }
+
+      angleText.textContent = currentAngle + "°";
+      distText.textContent = (currentDi
