@@ -80,11 +80,26 @@
     .status-yellow { color: #ffe600 !important; }
     .status-slow { color: #ff8c00 !important; }
     .status-fast { color: #ff2e2e !important; }
+    .guide-bar {
+      width: 100%;
+      max-width: 1100px;
+      background: #08110a;
+      border: 1px solid #163b18;
+      border-radius: 6px;
+      padding: 7px 12px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: #8bc48c;
+      text-align: center;
+      letter-spacing: 0.3px;
+    }
+    .guide-bar strong { color: #62f51f; }
 
     @media (max-width: 680px) {
       .stats { grid-template-columns: repeat(2, 1fr); }
       .value { font-size: 17px; }
       h1 { font-size: 14px; }
+      .guide-bar { font-size: 11px; }
     }
 </style>
 </head>
@@ -122,16 +137,21 @@
 </div>
 </div>
 
+<div class="guide-bar">
+<strong>Quick Setup:</strong> 1. Enable OTG in Phone Settings &nbsp;|&nbsp; 2. Connect Arduino via USB OTG Cable &nbsp;|&nbsp; 3. Tap <strong>Connect Phone (OTG)</strong>&amp; Select USB Device
+</div>
+
 <script>
     const canvas = document.getElementById("radarCanvas");
     const ctx = canvas.getContext("2d");
 
+    // ===== RANGE, ZONE & TRAIL SETTINGS =====
     const MAX_RANGE = 150;
     const YELLOW_ZONE = 80;
     const SLOW_ZONE = 40;
     const FAST_ZONE = 20;
     const ALERT_HOLD_MS = 1000;
-    const POINT_LIFETIME_MS = 4500;
+    const POINT_LIFETIME_MS = 1250; // 1.25s persistence synced with sweep speed
 
     let isConnected = false;
     let keepReading = false;
@@ -199,19 +219,21 @@
       }
     });
 
+    // Android USB OTG connection via WebUSB
     connectOtgBtn.addEventListener("click", async () => {
       hideMessage();
       if (!("usb" in navigator)) {
-        showMessage("Is browser mein WebUSB support nahi hai. Phone ka Google Chrome use karein.");
+        showMessage("WebUSB is not supported in this browser. Please open this page in Google Chrome on Android.");
         return;
       }
       await connectWebUSB();
     });
 
+    // Desktop USB connection via Web Serial
     connectPcBtn.addEventListener("click", async () => {
       hideMessage();
       if (!("serial" in navigator)) {
-        showMessage("Ye button Laptop Chrome/Edge ke liye hai. Phone par 'Connect Phone (OTG)' dabao.");
+        showMessage("Web Serial is supported on desktop Chrome or Edge. On mobile, tap 'Connect Phone (OTG)'.");
         return;
       }
       await connectWebSerial();
@@ -229,7 +251,7 @@
         readSerialLoop();
       } catch (err) {
         if (err.name !== "NotFoundError") {
-          showMessage("Laptop Serial error: " + err.message);
+          showMessage("USB Serial connection error: " + err.message);
         }
       }
     }
@@ -249,7 +271,7 @@
           }
         }
       } catch (err) {
-        if (keepReading) showMessage("Connection cut ho gaya: " + err.message);
+        if (keepReading) showMessage("Serial connection lost: " + err.message);
       } finally {
         serialReader.releaseLock();
       }
@@ -268,6 +290,7 @@
         usbDataIface = null;
         usbInEndpoint = null;
 
+        // 1. CH340 USB-to-Serial chip (vendorId 0x1a86)
         if (usbDevice.vendorId === 0x1a86) {
           usbControlIface = 0;
           usbDataIface = 0;
@@ -280,12 +303,14 @@
               }
             }
           }
+          // Initialize CH340 at 9600 baud, 8N1
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0xA1, value: 0x0000, index: 0x0000 });
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x1312, index: 0xB202 });
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x0F2C, index: 0x0008 });
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x2518, index: 0x00C3 });
           await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0xA4, value: 0x00DF, index: 0x0000 });
         } else {
+          // 2. Standard Arduino Uno R3 DIP (ATmega16U2 CDC-ACM)
           for (const iface of usbDevice.configuration.interfaces) {
             for (const alt of iface.alternates) {
               if (alt.interfaceClass === 0x02 && usbControlIface === null) {
@@ -345,7 +370,7 @@
         }
 
         if (usbInEndpoint === null) {
-          throw new Error("USB data endpoint nahi mila. Sahi Arduino Uno select karein.");
+          throw new Error("USB data endpoint not found. Please verify that the Arduino Uno device is selected.");
         }
 
         onConnectedUI();
@@ -356,7 +381,7 @@
           usbDevice = null;
         }
         if (err.name !== "NotFoundError") {
-          showMessage("OTG Connect Error: " + err.message);
+          showMessage("OTG connection error: " + err.message);
         }
       }
     }
@@ -377,7 +402,7 @@
         }
       } catch (err) {
         if (keepReading) {
-          showMessage("OTG disconnect ho gaya. Cable check karke dobara Connect dabao.");
+          showMessage("USB OTG disconnected. Please check the cable and tap 'Connect Phone (OTG)' again.");
           await disconnectAll();
         }
       }
@@ -506,6 +531,7 @@
       ctx.fillStyle = "#020503";
       ctx.fillRect(0, 0, w, h);
 
+      // Green Safe Range Rings (120 cm, 150 cm)
       [120, 150].forEach((cm) => {
         const r = (cm / MAX_RANGE) * R;
         ctx.beginPath();
@@ -521,6 +547,7 @@
         ctx.fillText(cm + "cm", cx + r - 18, cy + 18);
       });
 
+      // 80 cm Yellow Warning Ring
       const r80 = (YELLOW_ZONE / MAX_RANGE) * R;
       ctx.beginPath();
       ctx.arc(cx, cy, r80, Math.PI, Math.PI * 2);
@@ -532,6 +559,7 @@
       ctx.textAlign = "center";
       ctx.fillText("80cm", cx + r80 - 18, cy + 18);
 
+      // 40 cm Slow Alert Ring
       const r40 = (SLOW_ZONE / MAX_RANGE) * R;
       ctx.beginPath();
       ctx.arc(cx, cy, r40, Math.PI, Math.PI * 2);
@@ -542,6 +570,7 @@
       ctx.fillStyle = "#ff8c00";
       ctx.fillText("40cm", cx - r40 + 18, cy + 18);
 
+      // 20 cm Fast Danger Ring
       const r20 = (FAST_ZONE / MAX_RANGE) * R;
       ctx.beginPath();
       ctx.arc(cx, cy, r20, Math.PI, Math.PI * 2);
@@ -553,6 +582,7 @@
       ctx.fillStyle = "#ff5555";
       ctx.fillText("20cm", cx - r20 + 16, cy + 18);
 
+      // Base Line
       ctx.beginPath();
       ctx.moveTo(cx - R - 15, cy);
       ctx.lineTo(cx + R + 15, cy);
@@ -560,6 +590,7 @@
       ctx.lineWidth = 2;
       ctx.stroke();
 
+      // Angle Sector Lines (30° to 150°)
       for (let a = 30; a <= 150; a += 30) {
         const rad = (a * Math.PI) / 180;
         ctx.beginPath();
@@ -574,6 +605,7 @@
         ctx.fillText(a + "°", cx + (R + 22) * Math.cos(rad), cy - (R + 22) * Math.sin(rad) + 5);
       }
 
+      // Active Radar Sweep Line
       const sweepRad = (currentAngle * Math.PI) / 180;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -582,6 +614,7 @@
       ctx.lineWidth = 4;
       ctx.stroke();
 
+      // Detected Object Contour, Dots & Shadow Rays
       let prevPt = null;
       for (let a = 15; a <= 165; a++) {
         const p = points[a];
@@ -621,6 +654,7 @@
         prevPt = { x, y, dist: p.dist };
       }
 
+      // Update Live Telemetry Cards
       angleText.textContent = currentAngle + "°";
       distText.textContent = (currentDist <= MAX_RANGE) ? currentDist + " cm" : "Out of Range";
 
