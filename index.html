@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ultrasonic Radar System (150 cm)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Arial, sans-serif; }
+    body {
+      background: #050a06;
+      color: #62f51f;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 10px;
+    }
+    .topbar {
+      width: 100%;
+      max-width: 1100px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    h1 { font-size: 16px; letter-spacing: 0.8px; color: #62f51f; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: #123316;
+      color: #7dff42;
+      border: 1px solid #62f51f;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:active { background: #1e5224; }
+    button.otg-btn { border-color: #00d9ff; color: #7aefff; background: #0c2730; }
+    button.disconnect { border-color: #ff4444; color: #ff6666; background: #2b0f0f; }
+    .msg-box {
+      width: 100%;
+      max-width: 1100px;
+      background: #2b1a00;
+      border: 1px solid #ffae00;
+      color: #ffd470;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 13px;
+      margin-bottom: 8px;
+      display: none;
+    }
+    canvas {
+      background: #020503;
+      border: 1px solid #1d4d1f;
+      border-radius: 10px;
+      width: 100%;
+      max-width: 1100px;
+      height: auto;
+      box-shadow: 0 0 22px rgba(98, 245, 31, 0.12);
+    }
+    .stats {
+      width: 100%;
+      max-width: 1100px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .card {
+      background: #0a140c;
+      border: 1px solid #1d4d1f;
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .label { font-size: 11px; color: #7db37e; text-transform: uppercase; letter-spacing: 0.6px; }
+    .value { font-size: 20px; font-weight: 700; margin-top: 3px; color: #62f51f; }
+    .status-yellow { color: #ffe600 !important; }
+    .status-slow { color: #ff8c00 !important; }
+    .status-fast { color: #ff2e2e !important; }
+
+    @media (max-width: 680px) {
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .value { font-size: 17px; }
+      h1 { font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>ULTRASONIC RADAR MONITOR (MAX 150 CM)</h1>
+    <div class="controls">
+      <button id="connectOtgBtn" class="otg-btn">Connect Phone (OTG)</button>
+      <button id="connectPcBtn">Connect Laptop (USB)</button>
+      <button id="disconnectBtn" class="disconnect" style="display:none;">Disconnect</button>
+      <button id="fsBtn">Full Screen</button>
+    </div>
+  </div>
+
+  <div id="msgBox" class="msg-box"></div>
+
+  <canvas id="radarCanvas" width="1100" height="580"></canvas>
+
+  <div class="stats">
+    <div class="card">
+      <div class="label">System &amp; Zone Status</div>
+      <div class="value" id="statusText">WAITING</div>
+    </div>
+    <div class="card">
+      <div class="label">Scan Angle</div>
+      <div class="value" id="angleText">15°</div>
+    </div>
+    <div class="card">
+      <div class="label">Live Distance</div>
+      <div class="value" id="distText">-- cm</div>
+    </div>
+    <div class="card">
+      <div class="label">Closest Object</div>
+      <div class="value" id="closestText">Clear</div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("radarCanvas");
+    const ctx = canvas.getContext("2d");
+
+    // ===== MATCHED RANGE & HOLD SETTINGS =====
+    const MAX_RANGE = 150;
+    const YELLOW_ZONE = 80;
+    const SLOW_ZONE = 40;
+    const FAST_ZONE = 20;
+    const ALERT_HOLD_MS = 1000;
+    const POINT_LIFETIME_MS = 4500;
+
+    let isConnected = false;
+    let keepReading = false;
+    let serialPort = null;
+    let serialReader = null;
+    let serialPipeClosed = null;
+
+    let usbDevice = null;
+    let usbInEndpoint = null;
+    let usbControlIface = null;
+    let usbDataIface = null;
+    let wakeLock = null;
+
+    let currentAngle = 15;
+    let currentDist = 999;
+    let yellowHitCount = 0;
+    let redHitCount = 0;
+    let yellowActive = false;
+    let activeAlertDist = 999;
+    let lastYellowDetectTime = 0;
+    let lastRedDetectTime = 0;
+    const points = new Array(181).fill(null);
+
+    const connectOtgBtn = document.getElementById("connectOtgBtn");
+    const connectPcBtn = document.getElementById("connectPcBtn");
+    const disconnectBtn = document.getElementById("disconnectBtn");
+    const fsBtn = document.getElementById("fsBtn");
+    const msgBox = document.getElementById("msgBox");
+    const statusText = document.getElementById("statusText");
+    const angleText = document.getElementById("angleText");
+    const distText = document.getElementById("distText");
+    const closestText = document.getElementById("closestText");
+
+    function showMessage(text) {
+      msgBox.textContent = text;
+      msgBox.style.display = "block";
+    }
+
+    function hideMessage() {
+      msgBox.style.display = "none";
+    }
+
+    // Agar galti se Files app (content:// ya file://) se khol liya toh turant alert dikhao
+    if (location.protocol !== "https:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+      showMessage("Ye page abhi File Manager (" + location.protocol + ") se khula hai. Phone OTG ke liye SHTTPS app start karke Chrome mein http://localhost:8080 open karein.");
+    }
+
+    async function enableWakeLock() {
+      try {
+        if ("wakeLock" in navigator) {
+          wakeLock = await navigator.wakeLock.request("screen");
+        }
+      } catch (e) {}
+    }
+
+    async function releaseWakeLock() {
+      try {
+        if (wakeLock) {
+          await wakeLock.release();
+          wakeLock = null;
+        }
+      } catch (e) {}
+    }
+
+    fsBtn.addEventListener("click", () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    // Phone OTG -> Direct WebUSB (kabhi Bluetooth serial picker nahi kholega)
+    connectOtgBtn.addEventListener("click", async () => {
+      hideMessage();
+      if (!window.isSecureContext) {
+        showMessage("Direct File Manager se OTG nahi chalega. SHTTPS app start karke Chrome mein http://localhost:8080 type karke kholein.");
+        return;
+      }
+      if (!("usb" in navigator)) {
+        showMessage("Is browser mein WebUSB support nahi hai. Phone ka Google Chrome use karein.");
+        return;
+      }
+      await connectWebUSB();
+    });
+
+    // Laptop USB -> Web Serial
+    connectPcBtn.addEventListener("click", async () => {
+      hideMessage();
+      if (!("serial" in navigator)) {
+        showMessage("Ye button Laptop Chrome/Edge ke liye hai. Phone par 'Connect Phone (OTG)' button dabao.");
+        return;
+      }
+      await connectWebSerial();
+    });
+
+    disconnectBtn.addEventListener("click", async () => {
+      await disconnectAll();
+    });
+
+    async function connectWebSerial() {
+      try {
+        serialPort = await navigator.serial.requestPort();
+        await serialPort.open({ baudRate: 9600 });
+        onConnectedUI();
+        readSerialLoop();
+      } catch (err) {
+        if (err.name !== "NotFoundError") {
+          showMessage("Laptop Serial error: " + err.message);
+        }
+      }
+    }
+
+    async function readSerialLoop() {
+      const decoder = new TextDecoderStream();
+      serialPipeClosed = serialPort.readable.pipeTo(decoder.writable);
+      serialReader = decoder.readable.getReader();
+      let buffer = "";
+
+      try {
+        while (keepReading) {
+          const { value, done } = await serialReader.read();
+          if (done) break;
+          if (value) {
+            buffer = processIncomingChunk(buffer, value);
+          }
+        }
+      } catch (err) {
+        if (keepReading) showMessage("Connection cut ho gaya: " + err.message);
+      } finally {
+        serialReader.releaseLock();
+      }
+    }
+
+    async function connectWebUSB() {
+      try {
+        usbDevice = await navigator.usb.requestDevice({ filters: [] });
+        await usbDevice.open();
+
+        if (usbDevice.configuration === null) {
+          await usbDevice.selectConfiguration(1);
+        }
+
+        usbControlIface = null;
+        usbDataIface = null;
+        usbInEndpoint = null;
+
+        // 1. Check agar CH340 USB chip hai (vendorId 0x1a86)
+        if (usbDevice.vendorId === 0x1a86) {
+          usbControlIface = 0;
+          usbDataIface = 0;
+          await usbDevice.claimInterface(0);
+          for (const alt of usbDevice.configuration.interfaces[0].alternates) {
+            for (const ep of alt.endpoints) {
+              if (ep.direction === "in" && ep.type === "bulk") {
+                usbInEndpoint = ep.endpointNumber;
+                break;
+              }
+            }
+          }
+          // CH340 9600 baud 8N1 setup
+          await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0xA1, value: 0x0000, index: 0x0000 });
+          await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x1312, index: 0xB202 });
+          await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x0F2C, index: 0x0008 });
+          await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0x9A, value: 0x2518, index: 0x00C3 });
+          await usbDevice.controlTransferOut({ requestType: "vendor", recipient: "device", request: 0xA4, value: 0x00DF, index: 0x0000 });
+        } else {
+          // 2. Standard Arduino Uno R3 DIP (ATmega16U2 CDC-ACM)
+          for (const iface of usbDevice.configuration.interfaces) {
+            for (const alt of iface.alternates) {
+              if (alt.interfaceClass === 0x02 && usbControlIface === null) {
+                usbControlIface = iface.interfaceNumber;
+              }
+              if (alt.interfaceClass === 0x0a && usbDataIface === null) {
+                usbDataIface = iface.interfaceNumber;
+                for (const ep of alt.endpoints) {
+                  if (ep.direction === "in" && ep.type === "bulk") {
+                    usbInEndpoint = ep.endpointNumber;
+                  }
+                }
+              }
+            }
+          }
+
+          if (usbDataIface === null || usbInEndpoint === null) {
+            for (const iface of usbDevice.configuration.interfaces) {
+              for (const alt of iface.alternates) {
+                for (const ep of alt.endpoints) {
+                  if (ep.direction === "in" && ep.type === "bulk") {
+                    usbDataIface = iface.interfaceNumber;
+                    usbInEndpoint = ep.endpointNumber;
+                    if (usbControlIface === null) usbControlIface = iface.interfaceNumber;
+                    break;
+                  }
+                }
+                if (usbInEndpoint !== null) break;
+              }
+              if (usbInEndpoint !== null) break;
+            }
+          }
+
+          if (usbControlIface !== null) await usbDevice.claimInterface(usbControlIface);
+          if (usbDataIface !== null && usbDataIface !== usbControlIface) {
+            await usbDevice.claimInterface(usbDataIface);
+          }
+
+          const lineCoding = new Uint8Array([0x80, 0x25, 0x00, 0x00, 0x00, 0x00, 0x08]);
+          try {
+            await usbDevice.controlTransferOut({
+              requestType: "class",
+              recipient: "interface",
+              request: 0x20,
+              value: 0x00,
+              index: usbControlIface ?? 0
+            }, lineCoding);
+
+            await usbDevice.controlTransferOut({
+              requestType: "class",
+              recipient: "interface",
+              request: 0x22,
+              value: 0x03,
+              index: usbControlIface ?? 0
+            });
+          } catch (ctrlErr) {
+            console.warn("Control setup warning:", ctrlErr);
+          }
+        }
+
+        if (usbInEndpoint === null) {
+          throw new Error("USB data endpoint nahi mila. Confirm karein ki sahi Arduino Uno select kiya hai.");
+        }
+
+        onConnectedUI();
+        readWebUSBLoop();
+      } catch (err) {
+        if (usbDevice) {
+          try { await usbDevice.close(); } catch (e) {}
+          usbDevice = null;
+        }
+        if (err.name !== "NotFoundError") {
+          showMessage("OTG Connect Error: " + err.message);
+        }
+      }
+    }
+
+    async function readWebUSBLoop() {
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      try {
+        while (keepReading && usbDevice) {
+          const result = await usbDevice.transferIn(usbInEndpoint, 64);
+          if (result.status === "ok" && result.data && result.data.byteLength > 0) {
+            const text = decoder.decode(result.data, { stream: true });
+            buffer = processIncomingChunk(buffer, text);
+          } else if (result.status === "stall") {
+            await usbDevice.clearHalt("in", usbInEndpoint);
+          }
+        }
+      } catch (err) {
+        if (keepReading) {
+          showMessage("OTG disconnect ho gaya. Cable check karke dobara Connect Phone (OTG) dabao.");
+          await disconnectAll();
+        }
+      }
+    }
+
+    function processIncomingChunk(buffer, text) {
+      buffer += text;
+      const packets = buffer.split(".");
+      buffer = packets.pop();
+
+      for (const pkt of packets) {
+        const clean = pkt.trim();
+        const comma = clean.indexOf(",");
+        if (comma > 0) {
+          const ang = parseInt(clean.slice(0, comma), 10);
+          const dst = parseInt(clean.slice(comma + 1), 10);
+          if (!isNaN(ang) && !isNaN(dst) && ang >= 0 && ang <= 180) {
+            const now = performance.now();
+            currentAngle = ang;
+            currentDist = dst;
+            points[ang] = (dst >= 2 && dst <= MAX_RANGE)
+              ? { dist: dst, time: now }
+              : null;
+
+            if (dst >= 2 && dst <= YELLOW_ZONE) {
+              yellowHitCount++;
+              if (yellowHitCount >= 2) {
+                yellowActive = true;
+                lastYellowDetectTime = now;
+              }
+            } else {
+              yellowHitCount = 0;
+            }
+
+            if (dst >= 2 && dst <= SLOW_ZONE) {
+              redHitCount++;
+              if (redHitCount >= 2) {
+                activeAlertDist = dst;
+                lastRedDetectTime = now;
+              }
+            } else {
+              redHitCount = 0;
+            }
+          }
+        }
+      }
+      if (buffer.length > 100) buffer = "";
+      return buffer;
+    }
+
+    function onConnectedUI() {
+      isConnected = true;
+      keepReading = true;
+      connectOtgBtn.style.display = "none";
+      connectPcBtn.style.display = "none";
+      disconnectBtn.style.display = "inline-block";
+      statusText.textContent = "SCANNING";
+      statusText.className = "value";
+      enableWakeLock();
+    }
+
+    async function disconnectAll() {
+      keepReading = false;
+      isConnected = false;
+
+      if (serialReader) {
+        try { await serialReader.cancel(); } catch (e) {}
+        serialReader = null;
+      }
+      if (serialPipeClosed) {
+        await serialPipeClosed.catch(() => {});
+        serialPipeClosed = null;
+      }
+      if (serialPort) {
+        try { await serialPort.close(); } catch (e) {}
+        serialPort = null;
+      }
+
+      if (usbDevice) {
+        try {
+          if (usbDataIface !== null) await usbDevice.releaseInterface(usbDataIface);
+          if (usbControlIface !== null && usbControlIface !== usbDataIface) {
+            await usbDevice.releaseInterface(usbControlIface);
+          }
+          await usbDevice.close();
+        } catch (e) {}
+        usbDevice = null;
+      }
+
+      releaseWakeLock();
+      connectOtgBtn.style.display = "inline-block";
+      connectPcBtn.style.display = "inline-block";
+      disconnectBtn.style.display = "none";
+      statusText.textContent = "DISCONNECTED";
+      statusText.className = "value";
+    }
+
+    function getClosestInRange(now) {
+      let minD = 999;
+      for (let a = 15; a < 165; a++) {
+        const p1 = points[a];
+        const p2 = points[a + 1];
+        if (p1 && p2 && (now - p1.time < POINT_LIFETIME_MS) && (now - p2.time < POINT_LIFETIME_MS)) {
+          const pairMax = Math.max(p1.dist, p2.dist);
+          if (pairMax < minD) minD = pairMax;
+        }
+      }
+      return minD;
+    }
+
+    function draw() {
+      const now = performance.now();
+      const w = canvas.width;
+      const h = canvas.height;
+      const cx = w / 2;
+      const cy = h - 45;
+      const R = Math.min(w * 0.45, h - 80);
+
+      if (yellowActive && (now - lastYellowDetectTime >= ALERT_HOLD_MS)) {
+        yellowActive = false;
+      }
+      if (activeAlertDist <= SLOW_ZONE && (now - lastRedDetectTime >= ALERT_HOLD_MS)) {
+        activeAlertDist = 999;
+      }
+
+      ctx.fillStyle = "#020503";
+      ctx.fillRect(0, 0, w, h);
+
+      // Green Distance Rings (120, 150 cm)
+      [120, 150].forEach((cm) => {
+        const r = (cm / MAX_RANGE) * R;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, Math.PI, Math.PI * 2);
+        ctx.strokeStyle = "rgba(98, 245, 31, 0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([]);
+        ctx.stroke();
+
+        ctx.fillStyle = "#62f51f";
+        ctx.font = "13px Segoe UI";
+        ctx.textAlign = "center";
+        ctx.fillText(cm + "cm", cx + r - 18, cy + 18);
+      });
+
+      // 80 cm Yellow Warning Ring
+      const r80 = (YELLOW_ZONE / MAX_RANGE) * R;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r80, Math.PI, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255, 230, 0, 0.75)";
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([8, 6]);
+      ctx.stroke();
+      ctx.fillStyle = "#ffe600";
+      ctx.textAlign = "center";
+      ctx.fillText("80cm", cx + r80 - 18, cy + 18);
+
+      // 40 cm Slow Alert Ring (Orange Dashed)
+      const r40 = (SLOW_ZONE / MAX_RANGE) * R;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r40, Math.PI, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255, 140, 0, 0.85)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.stroke();
+      ctx.fillStyle = "#ff8c00";
+      ctx.fillText("40cm", cx - r40 + 18, cy + 18);
+
+      // 20 cm Fast Danger Ring (Red Dashed)
+      const r20 = (FAST_ZONE / MAX_RANGE) * R;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r20, Math.PI, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255, 50, 50, 0.9)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#ff5555";
+      ctx.fillText("20cm", cx - r20 + 16, cy + 18);
+
+      // Base horizontal line
+      ctx.beginPath();
+      ctx.moveTo(cx - R - 15, cy);
+      ctx.lineTo(cx + R + 15, cy);
+      ctx.strokeStyle = "#62f51f";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Angle lines (30 to 150 deg)
+      for (let a = 30; a <= 150; a += 30) {
+        const rad = (a * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + R * Math.cos(rad), cy - R * Math.sin(rad));
+        ctx.strokeStyle = "rgba(98, 245, 31, 0.3)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = "#62f51f";
+        ctx.font = "14px Segoe UI";
+        ctx.fillText(a + "°", cx + (R + 22) * Math.cos(rad), cy - (R + 22) * Math.sin(rad) + 5);
+      }
+
+      // Green Radar Sweep Beam
+      const sweepRad = (currentAngle * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + R * Math.cos(sweepRad), cy - R * Math.sin(sweepRad));
+      ctx.strokeStyle = "#2eff46";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Re
