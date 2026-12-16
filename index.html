@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Ultrasonic Radar System (150 cm)</title>
-  <style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Ultrasonic Radar System (150 cm)</title>
+<style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Arial, sans-serif; }
     body {
       background: #050a06;
@@ -86,43 +86,43 @@
       .value { font-size: 17px; }
       h1 { font-size: 14px; }
     }
-  </style>
+</style>
 </head>
 <body>
-  <div class="topbar">
-    <h1>ULTRASONIC RADAR MONITOR (MAX 150 CM)</h1>
-    <div class="controls">
-      <button id="connectOtgBtn" class="otg-btn">Connect Phone (OTG)</button>
-      <button id="connectPcBtn">Connect Laptop (USB)</button>
-      <button id="disconnectBtn" class="disconnect" style="display:none;">Disconnect</button>
-      <button id="fsBtn">Full Screen</button>
-    </div>
-  </div>
+<div class="topbar">
+<h1>ULTRASONIC RADAR MONITOR (MAX 150 CM)</h1>
+<div class="controls">
+<button id="connectOtgBtn" class="otg-btn">Connect Phone (OTG)</button>
+<button id="connectPcBtn">Connect Laptop (USB)</button>
+<button id="disconnectBtn" class="disconnect" style="display:none;">Disconnect</button>
+<button id="fsBtn">Full Screen</button>
+</div>
+</div>
 
-  <div id="msgBox" class="msg-box"></div>
+<div id="msgBox" class="msg-box"></div>
 
-  <canvas id="radarCanvas" width="1100" height="580"></canvas>
+<canvas id="radarCanvas" width="1100" height="580"></canvas>
 
-  <div class="stats">
-    <div class="card">
-      <div class="label">System &amp; Zone Status</div>
-      <div class="value" id="statusText">WAITING</div>
-    </div>
-    <div class="card">
-      <div class="label">Scan Angle</div>
-      <div class="value" id="angleText">15°</div>
-    </div>
-    <div class="card">
-      <div class="label">Live Distance</div>
-      <div class="value" id="distText">-- cm</div>
-    </div>
-    <div class="card">
-      <div class="label">Closest Object</div>
-      <div class="value" id="closestText">Clear</div>
-    </div>
-  </div>
+<div class="stats">
+<div class="card">
+<div class="label">System &amp; Zone Status</div>
+<div class="value" id="statusText">WAITING</div>
+</div>
+<div class="card">
+<div class="label">Scan Angle</div>
+<div class="value" id="angleText">15°</div>
+</div>
+<div class="card">
+<div class="label">Live Distance</div>
+<div class="value" id="distText">-- cm</div>
+</div>
+<div class="card">
+<div class="label">Closest Object</div>
+<div class="value" id="closestText">Clear</div>
+</div>
+</div>
 
-  <script>
+<script>
     const canvas = document.getElementById("radarCanvas");
     const ctx = canvas.getContext("2d");
 
@@ -622,4 +622,37 @@
       }
 
       angleText.textContent = currentAngle + "°";
-      distText.textContent = (currentDi
+      distText.textContent = (currentDist <= MAX_RANGE) ? currentDist + " cm" : "Out of Range";
+
+      const closestVisible = getClosestInRange(now);
+      if (activeAlertDist <= FAST_ZONE) {
+        closestText.textContent = activeAlertDist + " cm";
+        statusText.textContent = "DANGER (<=20cm) FAST";
+        statusText.className = "value status-fast";
+      } else if (activeAlertDist <= SLOW_ZONE) {
+        closestText.textContent = activeAlertDist + " cm";
+        statusText.textContent = "ALERT (21-40cm) SLOW";
+        statusText.className = "value status-slow";
+      } else if (yellowActive) {
+        closestText.textContent = (closestVisible <= MAX_RANGE ? closestVisible + " cm" : "<= 80 cm");
+        statusText.textContent = "WARNING (41-80cm)";
+        statusText.className = "value status-yellow";
+      } else if (closestVisible <= MAX_RANGE) {
+        closestText.textContent = closestVisible + " cm";
+        statusText.textContent = "OBJECT IN RANGE";
+        statusText.className = "value";
+      } else {
+        closestText.textContent = "Clear";
+        if (isConnected) {
+          statusText.textContent = "SAFE / CLEAR";
+          statusText.className = "value";
+        }
+      }
+
+      requestAnimationFrame(draw);
+    }
+
+    draw();
+</script>
+</body>
+</html>
